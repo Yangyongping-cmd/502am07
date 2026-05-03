@@ -98,6 +98,11 @@ class DungeonState(State):
         
         if result["needs_combat"]:
             print(f"\n{result['message']}")
+            
+            if result.get("code_hint"):
+                print(f"\n【代码风格提示】")
+                print(f"  {result['code_hint']}")
+            
             self.game.combat_system.start_combat(result["enemies"])
             self.game.state_manager.change_state(GameState.COMBAT)
         

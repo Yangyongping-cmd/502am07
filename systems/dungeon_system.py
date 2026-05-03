@@ -5,6 +5,7 @@ import random
 
 from entities.monster import Monster, MonsterSystem
 from systems.item_system import ItemSystem
+from systems.code_driven_game import code_driven_generator, CodeDrivenMonsterGenerator
 from config.settings import GameSettings
 
 
@@ -141,24 +142,13 @@ class DungeonGenerator:
             if is_last_room:
                 if floor_number % 5 == 0:
                     room = floor.add_room(RoomType.BOSS, "Boss房间", "强大的算法守护者在此等候")
-                    room.enemies = MonsterSystem.generate_monster_group(floor_number, 1)
-                    room.enemies[-1].add_shield(cls._get_random_shield())
                 else:
                     room = floor.add_room(RoomType.EXIT, "出口", "通往下一层的传送门")
             else:
                 room_type = cls._get_random_room_type(floor_number, i)
                 room = floor.add_room(room_type)
                 
-                if room_type in [RoomType.COMBAT, RoomType.ELITE]:
-                    enemy_count = random.randint(
-                        GameSettings.ENEMIES_PER_ROOM_MIN,
-                        GameSettings.ENEMIES_PER_ROOM_MAX
-                    )
-                    if room_type == RoomType.ELITE:
-                        enemy_count = max(2, enemy_count)
-                    room.enemies = MonsterSystem.generate_monster_group(floor_number, enemy_count)
-                
-                elif room_type == RoomType.TREASURE:
+                if room_type == RoomType.TREASURE:
                     item_count = random.randint(1, 2)
                     for _ in range(item_count):
                         item = ItemSystem.generate_random_item(floor_number)
@@ -201,12 +191,31 @@ class DungeonGenerator:
         return RoomType.COMBAT
     
     @classmethod
-    def _get_random_shield(cls):
-        from entities.monster import PRESET_SHIELDS, CounterShield
-        if PRESET_SHIELDS:
-            shield_data = random.choice(PRESET_SHIELDS)
-            return CounterShield(**shield_data)
-        return None
+    def generate_enemies_for_room(cls, room_type: RoomType, floor_number: int, player) -> List[Monster]:
+        if room_type == RoomType.BOSS:
+            return [code_driven_generator.generate_boss(player, floor_number)]
+        
+        elif room_type == RoomType.ELITE:
+            enemy_count = random.randint(2, 3)
+            return code_driven_generator.generate_monster_group(player, floor_number, enemy_count)
+        
+        elif room_type == RoomType.COMBAT:
+            enemy_count = random.randint(
+                GameSettings.ENEMIES_PER_ROOM_MIN,
+                GameSettings.ENEMIES_PER_ROOM_MAX
+            )
+            
+            if random.random() < 0.4:
+                return code_driven_generator.generate_monster_group(player, floor_number, enemy_count)
+            else:
+                return MonsterSystem.generate_monster_group(floor_number, enemy_count)
+        
+        return []
+    
+    @classmethod
+    def get_encounter_hint(cls, player) -> str:
+        profile = code_driven_generator.analyze_player_weapons(player)
+        return code_driven_generator.generate_encounter_hint(profile)
 
 
 class DungeonSystem:
@@ -284,6 +293,7 @@ class DungeonSystem:
             "can_rest": False,
             "can_shop": False,
             "is_exit": False,
+            "code_hint": "",
         }
         
         if room.is_completed:
@@ -291,10 +301,23 @@ class DungeonSystem:
             return result
         
         if room.room_type == RoomType.COMBAT or room.room_type == RoomType.ELITE or room.room_type == RoomType.BOSS:
+            if not room.enemies:
+                room.enemies = DungeonGenerator.generate_enemies_for_room(
+                    room.room_type,
+                    self.floor_number,
+                    player
+                )
+            
             if room.enemies:
                 result["needs_combat"] = True
                 result["enemies"] = room.enemies
-                result["message"] += f" - 遭遇 {len(room.enemies)} 个敌人！"
+                
+                hint = DungeonGenerator.get_encounter_hint(player)
+                if hint:
+                    result["code_hint"] = hint
+                    result["message"] += f" - 遭遇 {len(room.enemies)} 个敌人！"
+                else:
+                    result["message"] += f" - 遭遇 {len(room.enemies)} 个敌人！"
         
         elif room.room_type == RoomType.TREASURE:
             if room.items:
